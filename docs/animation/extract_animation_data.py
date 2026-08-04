@@ -8,17 +8,22 @@ Reads (read-only):
   output/<TILE>_evaluation.json    per-building predictions + errors
   output/ml_results_revised.json   model comparison / selected features
 
-Writes: data.js in this scratchpad directory (const ANIM = {...};)
+Writes: data.js next to this script (const ANIM = {...};)
 """
 import sys, json, math, os
 
 # repo root = two levels above this script (docs/animation/ -> repo)
 OUT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(OUT_DIR, "..", ".."))
-TILE = "9-572-624"
-HERO = "NL.IMBAG.Pand.0307100000587119-0"   # user-chosen gabled building
-CONTEXT_RADIUS = 420.0   # m around hero for the city context
-NEIGHBOR_RADIUS = 50.0   # matches pipeline's compute_neighbor_features
+TILE = "9-560-628"
+# one hero per roof type, all held-out + correctly classified, close together
+HEROES = {
+    "flat":   "NL.IMBAG.Pand.0307100000328285-0",   # vol err ~0.0%
+    "gabled": "NL.IMBAG.Pand.0307100000379369-0",   # ridge err 0.1 cm (protagonist)
+    "hipped": "NL.IMBAG.Pand.0307100000378265-0",   # only correct hipped in tile
+}
+ORIGIN_HERO = "gabled"     # local coordinate origin
+CONTEXT_RADIUS = 420.0     # m around the heroes' centroid for the city context
 
 sys.path.insert(0, REPO)
 from cityjson_parser import CityJSONParser
@@ -132,10 +137,11 @@ with open(os.path.join(REPO, "output", "ml_results_revised.json")) as f:
 evmap = {e["part_id"]: e for e in ev["per_building"]}
 paired = parser.pair_lod13_lod22()
 paired_map = {p["part_id"]: p for p in paired}
+out_parts = out_parser.get_building_parts()
 print(f"data tile: {len(parser.get_buildings())} buildings, "
       f"{len(paired)} LOD1.3/LOD2.2 paired parts, {len(evmap)} evaluated")
 
-# ---------------------------------------------------------------- hero pick
+# ---------------------------------------------------------------- heroes
 
 def features_for(part_id):
     p = paired_map.get(part_id)
@@ -143,47 +149,39 @@ def features_for(part_id):
         return None
     return fe.extract_lod13_features(parser, p["lod13"], p["attributes"])
 
-# centroids of all evaluated buildings (for neighbor counting)
-ev_centroids = {}
-for pid in evmap:
+hero_f = {}
+for typ, pid in HEROES.items():
+    if pid not in evmap:
+        sys.exit(f"hero {pid} ({typ}) not found in evaluation data")
     f = features_for(pid)
-    if f:
-        ev_centroids[pid] = (f["centroid_x"], f["centroid_y"], f)
+    if f is None:
+        sys.exit(f"hero {pid} ({typ}) feature extraction failed")
+    if evmap[pid]["predicted_type"] != typ or not evmap[pid]["type_correct"]:
+        sys.exit(f"hero {pid} is not a correctly classified {typ} building")
+    hero_f[typ] = f
 
-def n_neighbors_of(pid, radius=NEIGHBOR_RADIUS):
-    cx, cy, _ = ev_centroids[pid]
-    cnt = 0
-    for q, (qx, qy, _) in ev_centroids.items():
-        if q == pid:
-            continue
-        if math.hypot(cx - qx, cy - qy) <= radius:
-            cnt += 1
-    return cnt
-
-if HERO not in evmap:
-    sys.exit(f"hero {HERO} not found in evaluation data")
-if HERO not in ev_centroids:
-    sys.exit(f"hero {HERO} feature extraction failed")
-hero_ev = evmap[HERO]
-hero_f = ev_centroids[HERO][2]
-hero_nn = n_neighbors_of(HERO)
-hero_rise = hero_ev["gt_ridge_z"] - hero_ev["gt_eave_z"]
-print(f"\nHERO = {HERO} (user-chosen)")
-print(f"  neighbors={hero_nn} rise={hero_rise:.2f}m "
-      f"ridge_err={hero_ev['ridge_height_abs_error']:.3f} "
-      f"vol_err={hero_ev['volume_relative_error']:.3f} "
-      f"area={hero_f['footprint_area']:.1f} ar={hero_f['aspect_ratio']:.2f}")
-
-HX, HY = hero_f["centroid_x"], hero_f["centroid_y"]
-HZ = hero_f["ground_z"]
+# local frame: origin at the gabled hero's centroid / ground
+HX = hero_f[ORIGIN_HERO]["centroid_x"]
+HY = hero_f[ORIGIN_HERO]["centroid_y"]
+HZ = hero_f[ORIGIN_HERO]["ground_z"]
 
 def loc(v):
-    """world -> local coords (meters, z up, origin at hero centroid/ground)"""
+    """world -> local coords (meters, z up, origin at gabled hero)"""
     return [r2(v[0] - HX), r2(v[1] - HY), r2(v[2] - HZ)]
+
+# context is centered on the heroes' shared neighborhood
+CCX = sum(f["centroid_x"] for f in hero_f.values()) / 3
+CCY = sum(f["centroid_y"] for f in hero_f.values()) / 3
+for typ, f in hero_f.items():
+    e = evmap[HEROES[typ]]
+    print(f"HERO {typ:>6}: {HEROES[typ]}  area={f['footprint_area']:.1f} "
+          f"h={f['building_height']:.2f} ridge_err={e['ridge_height_abs_error']:.3f} "
+          f"vol_err={e['volume_relative_error']:+.3f} "
+          f"at local {r2(f['centroid_x']-HX)},{r2(f['centroid_y']-HY)}")
 
 # ---------------------------------------------------------------- context city
 
-out_parts = out_parser.get_building_parts()
+hero_pid_to_type = {pid: typ for typ, pid in HEROES.items()}
 
 def extract_lod13_prism(part_id, p):
     faces = parser.get_shell_faces(p["lod13"])
@@ -209,7 +207,7 @@ for pid, p in paired_map.items():
         skipped += 1
         continue
     fp, gz, tz, cx, cy = prism
-    d = math.hypot(cx - HX, cy - HY)
+    d = math.hypot(cx - CCX, cy - CCY)
     if d > CONTEXT_RADIUS:
         continue
     fp_ccw = ensure_ccw(fp)
@@ -219,15 +217,18 @@ for pid, p in paired_map.items():
         "t": r2(tz - HZ),
         "d": r2(d),
     }
-    if pid == HERO:
-        entry["hero"] = 1
+    if pid in hero_pid_to_type:
+        entry["hero"] = hero_pid_to_type[pid]
     e = evmap.get(pid)
     if e:
         entry["pt"] = {"flat": 0, "gabled": 1, "hipped": 2}[e["predicted_type"]]
         entry["ok"] = 1 if e["type_correct"] else 0
     context.append(entry)
 
-    # reconstructed mesh (predicted LOD2.2) for finale morph
+    # reconstructed mesh (predicted LOD2.2) for finale morph; heroes get
+    # their own dedicated meshes, so skip them here
+    if pid in hero_pid_to_type:
+        continue
     op = out_parts.get(pid)
     if op is not None:
         g22 = out_parser.get_geometry_by_lod(op, "2.2") or (
@@ -235,7 +236,6 @@ for pid, p in paired_map.items():
         if g22:
             faces22 = out_parser.get_shell_faces(g22)
             labels22 = out_parser.get_semantic_labels(g22)
-            vidx = []
             vmap = {}
             verts = []
             tris = []
@@ -284,89 +284,67 @@ def mesh_from_geometry(pp, geometry):
             roof_flags.append(is_roof)
     return {"v": verts, "t": tris, "r": roof_flags}
 
-hero_pair = paired_map[HERO]
-hero_gt_mesh = mesh_from_geometry(parser, hero_pair["lod22"])
-hero_op = out_parts[HERO]
-hero_pred_geom = out_parser.get_geometry_by_lod(hero_op, "2.2") or hero_op["geometry"][0]
-hero_pred_mesh = mesh_from_geometry(out_parser, hero_pred_geom)
+def ridge_points(mesh):
+    """Deduplicated xy of mesh vertices at max z (2 for gabled/hipped)."""
+    maxz = max(v[2] for v in mesh["v"])
+    pts = []
+    for v in mesh["v"]:
+        if abs(v[2] - maxz) < 0.05:
+            if not any(math.hypot(v[0] - u[0], v[1] - u[1]) < 0.05 for u in pts):
+                pts.append(v)
+    return pts
 
-# ridge line of the predicted roof (verts at max z)
-maxz = max(v[2] for v in hero_pred_mesh["v"])
-ridge_pts = [v for v in hero_pred_mesh["v"] if abs(v[2] - maxz) < 0.05]
-# eave z of predicted roof: min z among roof-face vertices
-roof_vids = set()
-for tri, rf in zip(hero_pred_mesh["t"], hero_pred_mesh["r"]):
-    if rf:
-        roof_vids.update(tri)
-eave_z_pred = min(hero_pred_mesh["v"][i][2] for i in roof_vids) if roof_vids else None
-top13_local = r2(hero_f["top_z"] - HZ)
-print(f"\nhero predicted eave z (local) = {eave_z_pred}, LOD1.3 top = {top13_local}"
-      f"  -> eave==top13: {abs((eave_z_pred or 0) - top13_local) < 0.06}")
-print(f"hero ridge pts: {ridge_pts}")
-
-# neighbor context, mirroring compute_neighbor_features (1/d weighting,
-# predicted types = inference-time pass-1 view)
-neigh = []
-wsum = 0.0
-acc = {"flat": 0.0, "gabled": 0.0, "hipped": 0.0}
-h_acc = a_acc = 0.0
-for q, (qx, qy, qf) in ev_centroids.items():
-    if q == HERO:
-        continue
-    d = math.hypot(HX - qx, HY - qy)
-    if d <= NEIGHBOR_RADIUS and d > 0.1:
-        e = evmap[q]
-        w = 1.0 / d
-        wsum += w
-        acc[e["pass1_type"]] += w
-        h_acc += w * qf["building_height"]
-        a_acc += w * qf["footprint_area"]
-        neigh.append({"x": r2(qx - HX), "y": r2(qy - HY), "d": r2(d),
-                      "t": {"flat": 0, "gabled": 1, "hipped": 2}[e["pass1_type"]]})
-neighbor_feats = {
-    "n_neighbors": len(neigh),
-    "neighbor_mean_height": r2(h_acc / wsum) if wsum else 0,
-    "neighbor_mean_area": r2(a_acc / wsum) if wsum else 0,
-    "neighbor_frac_flat": round(acc["flat"] / wsum, 3) if wsum else 0,
-    "neighbor_frac_gabled": round(acc["gabled"] / wsum, 3) if wsum else 0,
-    "neighbor_frac_hipped": round(acc["hipped"] / wsum, 3) if wsum else 0,
-}
-print(f"hero neighbors within {NEIGHBOR_RADIUS:.0f} m: {len(neigh)}  {neighbor_feats}")
-
-bh = hero_f["building_height"]
-hero_out = {
-    "id": HERO.replace("NL.IMBAG.Pand.", ""),
-    "full_id": HERO,
-    "fp": [[r2(x - HX), r2(y - HY)] for x, y in
-           ensure_ccw(list(hero_f["_footprint_2d"]))],
-    "ground": 0.0,
-    "top13": top13_local,
-    "height13": r2(bh),
-    "features": {k: round(float(hero_f[k]), 3) for k in [
-        "footprint_area", "footprint_perimeter", "n_footprint_vertices",
-        "aspect_ratio", "compactness", "rectangularity",
-        "mbr_length", "mbr_width", "edge_length_ratio",
-        "building_height", "orientation", "longest_edge_length"]
-        if hero_f.get(k) is not None},
-    "vol_lod13": r2(hero_f["vol_lod13"]) if hero_f.get("vol_lod13") else None,
-    "neighbor_features": neighbor_feats,
-    "neighbors": neigh,
-    "eval": {
-        "predicted_type": hero_ev["predicted_type"],
-        "pass1_type": hero_ev["pass1_type"],
-        "gt_type": hero_ev["gt_type"],
-        "ridge_err": round(hero_ev["ridge_height_abs_error"], 3),
-        "vol_rel_err": round(hero_ev["volume_relative_error"], 4),
-        "pred_ridge_z": r2(hero_ev["predicted_ridge_z"] - HZ),
-        "gt_ridge_z": r2(hero_ev["gt_ridge_z"] - HZ),
-        "gt_eave_z": r2(hero_ev["gt_eave_z"] - HZ),
-    },
-    "ridge_ratio_pred": round((hero_ev["predicted_ridge_z"] - HZ) / bh, 3),
-    "ridge_ratio_gt": round((hero_ev["gt_ridge_z"] - HZ) / bh, 3),
-    "ridge_pts": ridge_pts,
-    "pred_mesh": hero_pred_mesh,
-    "gt_mesh": hero_gt_mesh,
-}
+heroes_out = {}
+for typ, pid in HEROES.items():
+    f = hero_f[typ]
+    e = evmap[pid]
+    pair = paired_map[pid]
+    op = out_parts[pid]
+    pred_geom = out_parser.get_geometry_by_lod(op, "2.2") or op["geometry"][0]
+    pred_mesh = mesh_from_geometry(out_parser, pred_geom)
+    gt_mesh = mesh_from_geometry(parser, pair["lod22"])
+    g0 = r2(f["ground_z"] - HZ)          # hero's own ground in local frame
+    bh = f["building_height"]
+    ridge = None
+    if typ != "flat":
+        ridge = ridge_points(pred_mesh)
+        if len(ridge) != 2:
+            sys.exit(f"hero {pid} ({typ}): expected 2 ridge points, got {len(ridge)}")
+    heroes_out[typ] = {
+        "id": pid.replace("NL.IMBAG.Pand.", ""),
+        "full_id": pid,
+        "fp": [[r2(x - HX), r2(y - HY)] for x, y in
+               ensure_ccw(list(f["_footprint_2d"]))],
+        "c": [r2(f["centroid_x"] - HX), r2(f["centroid_y"] - HY)],
+        "g0": g0,
+        "top13": r2(f["top_z"] - HZ),
+        "height13": r2(bh),
+        "features": {k: round(float(f[k]), 3) for k in [
+            "footprint_area", "footprint_perimeter", "n_footprint_vertices",
+            "aspect_ratio", "compactness", "rectangularity",
+            "mbr_length", "mbr_width", "edge_length_ratio",
+            "building_height", "orientation", "longest_edge_length"]
+            if f.get(k) is not None},
+        "vol_lod13": r2(f["vol_lod13"]) if f.get("vol_lod13") else None,
+        "eval": {
+            "predicted_type": e["predicted_type"],
+            "pass1_type": e["pass1_type"],
+            "gt_type": e["gt_type"],
+            "ridge_err": round(e["ridge_height_abs_error"], 3),
+            "vol_rel_err": round(e["volume_relative_error"], 4),
+            # heights displayed relative to this hero's own ground
+            "pred_ridge_z": r2(e["predicted_ridge_z"] - f["ground_z"]),
+            "gt_ridge_z": r2(e["gt_ridge_z"] - f["ground_z"]),
+            "gt_eave_z": r2(e["gt_eave_z"] - f["ground_z"]),
+        },
+        "ridge_ratio_pred": round((e["predicted_ridge_z"] - f["ground_z"]) / bh, 3),
+        "ridge_ratio_gt": round((e["gt_ridge_z"] - f["ground_z"]) / bh, 3),
+        "ridge_pts": ridge,
+        "pred_mesh": pred_mesh,
+        "gt_mesh": gt_mesh,
+    }
+    print(f"hero {typ:>6}: top13={heroes_out[typ]['top13']} g0={g0} "
+          f"ridge={ridge if ridge else '-'}")
 
 # ---------------------------------------------------------------- tile stats
 
@@ -380,14 +358,23 @@ tile_stats = {
     "n_recon_context": len(recon),
 }
 
+def best_regressor(family):
+    d = mlres["vertex_prediction"][family]
+    name = min(d, key=lambda k: d[k]["mae"])
+    return name, round(d[name]["mae"], 4)
+
+gab_best, gab_mae = best_regressor("gabled")
+hip_best, hip_mae = best_regressor("hipped")
 ml_out = {
     "selected_features": mlres["feature_selection"]["selected_features"],
     "best_model": mlres["best_classifier"]["model"],
     "best_f1": round(mlres["best_classifier"]["f1"], 3),
     "classifiers": {k: round(v["f1"], 3)
                     for k, v in mlres["classifier_comparison"].items()},
-    "gabled_regressor_mae": round(
-        mlres["vertex_prediction"]["gabled"]["Random Forest"]["mae"], 4),
+    "gabled_regressor": gab_best,
+    "gabled_regressor_mae": gab_mae,
+    "hipped_regressor": hip_best,
+    "hipped_regressor_mae": hip_mae,
     "regressors_gabled": {k: round(v["mae"], 4)
                           for k, v in mlres["vertex_prediction"]["gabled"].items()},
 }
@@ -395,7 +382,7 @@ ml_out = {
 ANIM = {
     "stats": tile_stats,
     "ml": ml_out,
-    "hero": hero_out,
+    "heroes": heroes_out,
     "context": context,
     "recon": recon,
 }
