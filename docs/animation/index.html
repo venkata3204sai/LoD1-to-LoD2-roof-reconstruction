@@ -112,6 +112,33 @@
   .lay .sw{width:10px; height:10px; border-radius:3px}
   #layers .hint{font-size:10.5px; color:var(--ink3); margin-top:7px; line-height:1.5}
 
+  /* ---------- recorder panel (?record=1 only) ---------- */
+  #rec{
+    position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:20;
+    display:none; width:440px;
+    background:var(--card); border:1px solid var(--card-edge); border-radius:14px;
+    padding:18px 20px; backdrop-filter:blur(6px);
+    box-shadow:0 18px 60px rgba(0,0,0,.55);
+  }
+  body.rec-mode #rec{display:block}
+  body.rec-run #rec{display:none}          /* never appears in the take itself */
+  /* interactive affordances do nothing in a video — drop them unless chrome=full */
+  body.rec-mode:not(.rec-full) #controls,
+  body.rec-mode:not(.rec-full) #layers .hint,
+  body.smooth-mode:not(.rec-full) #controls,
+  body.smooth-mode:not(.rec-full) #layers .hint{display:none}
+  #rec .r-row{font-size:12.5px; color:var(--ink2); line-height:1.75}
+  #rec .r-row b{color:var(--ink)}
+  #rec .ok{color:#5bcf9f}
+  #rec .warn{color:var(--amber)}
+  #rec hr{border:0; border-top:1px solid var(--card-edge); margin:12px 0}
+  #rec button{
+    margin-top:14px; width:100%; padding:11px; border-radius:9px; cursor:pointer;
+    border:1px solid var(--card-edge); background:rgba(64,96,160,.35);
+    color:var(--ink); font:inherit; font-size:13px; font-weight:700;
+  }
+  #rec button:hover{background:rgba(64,96,160,.65)}
+
   @media (max-width:900px){
     #caption{max-width:calc(100vw - 32px); right:16px; bottom:86px}
     #brand small{display:none}
@@ -157,6 +184,8 @@
   <label class="lay"><input type="checkbox" id="ly-roof" checked><span class="sw" style="background:var(--gabled)"></span>Roof</label>
   <div class="hint">drag · orbit&nbsp;&nbsp;right-drag / shift · pan<br>scroll · zoom&nbsp;&nbsp;space · pause</div>
 </div>
+
+<div id="rec"><div id="rec-body"></div><button id="rec-go">● Record the take</button></div>
 
 <script src="data.js"></script>
 <script>
@@ -1236,9 +1265,35 @@ function glyphFrame(now){
   glyphs.B.rePos();
 }
 
+/* ---------------- recording mode (?record=1) ------------------------------
+   Records the take by capturing THIS TAB (the browser's own compositor does
+   the encoding — no desktop screen recorder, no window-manager frame drops)
+   while driving the animation on a FIXED timestep. A frame that takes too
+   long therefore stretches the take by one frame instead of producing a
+   visible jump: the result is never choppy, only — in the worst case —
+   slightly slower than real time, which the end-of-take report measures.
+   Params: fps=60 · pad=2 (seconds held on the last frame) · lead=1 (seconds
+   held on the first) · dpr=<n> (render scale) · chrome=full (keep buttons).
+   -------------------------------------------------------------------------- */
+const QP=new URLSearchParams(location.search);
+const REC={
+  on:   QP.get('record')==='1',
+  fps:  Math.max(1, +(QP.get('fps') ||60)),
+  pad:  Math.max(0, +(QP.get('pad') || 2)),
+  lead: Math.max(0, +(QP.get('lead')|| 1)),
+  dpr:  QP.get('dpr')? +QP.get('dpr') : null,
+  full: QP.get('chrome')==='full',
+  smooth: QP.get('smooth')==='1', // fixed timestep only, for an external recorder
+};
+let recRun=false;                 // fixed-timestep clock is driving the animation
+let recCap=false;                 // ...and we are also capturing it ourselves
+let recClock=0;                   // virtual ms clock — the take's only time
+let recLead=0, recTail=0, recorder=null;
+let recFrames=0, recSlow=0, recWall=0, recHidden=false;
+
 /* ---------------- render loop ---------------- */
 function resize(){
-  const dpr=Math.min(devicePixelRatio||1,2);
+  const dpr=REC.dpr || Math.min(devicePixelRatio||1,2);
   canvas.width=innerWidth*dpr; canvas.height=innerHeight*dpr;
   canvas.style.width=innerWidth+'px'; canvas.style.height=innerHeight+'px';
   gl.viewport(0,0,canvas.width,canvas.height);
@@ -1249,7 +1304,31 @@ gl.clearColor(0,0,0,0);
 
 let last=performance.now(), lastBeam=-1;
 function frame(now){
-  const dt=Math.min(0.05,(now-last)/1000); last=now;
+  let dt;
+  if(recRun){
+    /* Pace to the wall clock first: rAF fires at the display's refresh rate,
+       which on a 120 Hz panel is twice the target — stepping on every callback
+       would play the take at double speed. */
+    const wall=now-last;
+    if(wall < 1000/REC.fps - 1){ requestAnimationFrame(frame); return; }
+    /* fixed timestep — the take advances by exactly one frame, whatever the
+       GPU actually managed, so nothing ever jumps */
+    dt=1/REC.fps; last=now;
+    recFrames++; recWall+=wall;
+    if(wall>1600/REC.fps) recSlow++;      // >1.6 frame budgets = a dropped frame
+    if(document.hidden) recHidden=true;   // rAF pauses when the tab is hidden
+    recClock+=dt*1000; now=recClock;      // oscillations follow the take, not the wall
+    if(recCap){
+      if(recLead>0){
+        recLead-=dt;
+        if(recLead<=0){ playing=true; document.getElementById('b-play').textContent='⏸'; }
+      }else if(!playing && stageIdx===STAGES.length-1 && stageT>=1){
+        recTail-=dt; if(recTail<=0) stopRec();
+      }
+    }
+  }else{
+    dt=Math.min(0.05,(now-last)/1000); last=now;
+  }
   let s=STAGES[stageIdx];
   if(playing){
     stageT+=dt/s.dur;
@@ -1310,6 +1389,133 @@ function frame(now){
 }
 gotoStage(0);
 requestAnimationFrame(frame);
+
+/* ---------------- recorder ---------------- */
+const TAKE_LEN = STAGES.reduce((a,s)=>a+s.dur,0);
+function recSay(html){ document.getElementById('rec-body').innerHTML=html; }
+function row(txt,cls){ return `<div class="r-row${cls?' '+cls:''}">${txt}</div>`; }
+
+function preflight(){
+  /* what gets captured is device pixels, not CSS pixels — judge those */
+  const w=innerWidth, h=innerHeight, ar=w/h;
+  const dpr=REC.dpr || Math.min(devicePixelRatio||1,2);
+  const dw=Math.round(w*dpr), dh=Math.round(h*dpr);
+  const is169=Math.abs(ar-16/9)<0.02;
+  const hd=dw>=1920 && dh>=1080;
+  const heavy=dw*dh>2.6e6;                 // more to shade than a 1080p frame
+  const mark=ok=>ok?'<span class="ok">✓</span>':'<span class="warn">⚠</span>';
+  recSay(
+    row(`<b>Record the pipeline take</b>`)+
+    row(`${mark(hd&&is169)} frame <b>${dw}×${dh}</b> — ${is169?'16:9':ar.toFixed(2)+':1, not 16:9'}${hd?'':', under 1080p'}`)+
+    (hd&&is169?'':row(`press <b>F11</b> for fullscreen on a 16:9 screen`,'warn'))+
+    row(`${mark(!heavy)} shading <b>${(dw*dh/1e6).toFixed(1)} Mpx</b> per frame${heavy?' — add <b>&amp;dpr=1</b> if frames drop':''}`)+
+    row(`target <b>${REC.fps} fps</b> · length <b>${(TAKE_LEN+REC.lead+REC.pad).toFixed(0)} s</b>`)+
+    '<hr>'+
+    row(`Chrome will ask which surface to share — choose <b>this tab</b>. Then don't click, scroll or switch windows until the take ends; it stops and downloads itself.`)
+  );
+}
+
+async function startRec(){
+  let stream;
+  try{
+    stream=await navigator.mediaDevices.getDisplayMedia({
+      video:{frameRate:{ideal:REC.fps}, width:{ideal:1920}, height:{ideal:1080}},
+      audio:false, preferCurrentTab:true
+    });
+  }catch(err){
+    recSay(row('<b class="warn">Capture was not granted.</b>')+row(err.message)); return;
+  }
+  /* everything past the share dialog reports its own failure — a silent throw
+     here leaves the tab shared but the take never starting */
+  try{
+  const mime=['video/mp4;codecs=avc1.640028','video/mp4','video/webm;codecs=vp9','video/webm']
+    .find(m=>window.MediaRecorder && MediaRecorder.isTypeSupported(m));
+  const chunks=[];
+  try{
+    recorder=new MediaRecorder(stream, Object.assign({videoBitsPerSecond:24e6}, mime?{mimeType:mime}:{}));
+  }catch(e){
+    recorder=new MediaRecorder(stream);        // last resort: browser defaults
+  }
+  recorder.onerror=e=>{
+    stopRec();
+    recSay(row('<b class="warn">The recorder stopped with an error.</b>')+
+           row((e.error&&e.error.name||'')+' '+(e.error&&e.error.message||''))+
+           row('Screen-record instead: <b>?smooth=1</b> plus Win+Alt+R.'));
+  };
+  recorder.ondataavailable=e=>{ if(e.data.size) chunks.push(e.data); };
+  recorder.onstop=()=>{
+    const track=stream.getVideoTracks()[0], set=track.getSettings? track.getSettings():{};
+    stream.getTracks().forEach(t=>t.stop());
+    const type=recorder.mimeType||'video/webm';
+    const ext=type.includes('mp4')?'mp4':'webm';
+    const blob=new Blob(chunks,{type});
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download='roof-pipeline-lod13-to-lod22.'+ext;   // no name in it — anonymous
+    a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),15000);
+    report(blob, ext, set);
+  };
+  stream.getVideoTracks()[0].addEventListener('ended',()=>{ if(recRun) stopRec(); });
+
+  document.body.classList.add('rec-run');
+  gotoStage(0); playing=false; document.getElementById('b-play').textContent='▶';
+  recClock=0; recFrames=0; recSlow=0; recWall=0; recHidden=false;
+  recLead=REC.lead; recTail=REC.pad; last=performance.now();
+  recorder.start();
+  recRun=true; recCap=true;                    // only after start() cannot throw
+  }catch(err){
+    recRun=false; recCap=false;
+    document.body.classList.remove('rec-run');
+    stream.getTracks().forEach(t=>t.stop());
+    recSay(row('<b class="warn">This browser would not start a recording.</b>')+
+           row(err.name+': '+err.message)+
+           '<hr>'+
+           row('Screen-record it instead — reload with <b>?smooth=1</b>, press F11, then Win+Alt+R.'));
+  }
+}
+
+function stopRec(){
+  recRun=false; recCap=false;
+  document.body.classList.remove('rec-run');
+  if(recorder && recorder.state!=='inactive'){ try{ recorder.stop(); }catch(e){} }
+}
+
+function report(blob, ext, set){
+  const secs=recWall/1000;                    // real seconds the take took
+  const meant=recFrames/REC.fps;              // seconds it represents
+  const fps=recFrames/Math.max(secs,1e-3);
+  const speed=meant/Math.max(secs,1e-3);      // 1.00 = real time
+  const dropPct=100*recSlow/Math.max(recFrames,1);
+  const clean=dropPct<2 && speed>0.97 && !recHidden;
+  recSay(
+    row(`<b>Take finished — ${ext.toUpperCase()} downloading.</b>`)+
+    row(`${recFrames} frames · ${(blob.size/1048576).toFixed(1)} MB` +
+        (set.width?` · captured ${set.width}×${set.height}`:''))+
+    row(`rendered <b>${fps.toFixed(1)} fps</b> against a target of ${REC.fps}`)+
+    row(`slow frames <b>${recSlow}</b> (${dropPct.toFixed(1)}%)`)+
+    row(`playback speed <b>${speed.toFixed(2)}×</b> real time · video runs ${secs.toFixed(0)} s`)+
+    '<hr>'+
+    (recHidden? row('The tab lost focus mid-take — rendering paused. Record again without switching windows.','warn') : '')+
+    (clean? row('Clean take. No dropped frames, no speed drift.','ok')
+          : row(`Not clean. Re-run with <b>?record=1&amp;fps=30</b> (and <b>&amp;dpr=1</b>) — 30 fps is plenty for a submission and your machine will hold it exactly.`,'warn'))
+  );
+}
+
+/* ?smooth=1 — fixed timestep, no self-capture: the animation plays normally
+   but can never jump, so an external screen recorder gets clean motion. */
+if(REC.smooth){
+  document.body.classList.add('smooth-mode');
+  if(REC.full) document.body.classList.add('rec-full');
+  last=performance.now(); recClock=0; recRun=true; recCap=false;
+}
+if(REC.on){
+  document.body.classList.add('rec-mode');
+  if(REC.full) document.body.classList.add('rec-full');
+  playing=false; document.getElementById('b-play').textContent='▶';
+  preflight();
+  addEventListener('resize',()=>{ if(!recRun) preflight(); });
+  document.getElementById('rec-go').onclick=startRec;
+}
 </script>
 </body>
 </html>
