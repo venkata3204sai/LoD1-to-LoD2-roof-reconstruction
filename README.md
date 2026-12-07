@@ -1,11 +1,27 @@
 # LOD1.3 → LOD2.2: Parametric Roof Reconstruction without Point Clouds
 
-This repository contains the pipeline developed for the Bachelor's thesis
-**"Automatic Refinement of 3D Building Models from LOD1.3 to LOD2.2:
-Parametric Roof Reconstruction with Machine Learning, without Point
-Clouds"** (Chandra Venkata Sai Sarika, Murli Mohan Sarika — Blekinge
-Institute of Technology, June 2026). Full text: [DiVA
-portal](http://www.diva-portal.org/smash/record.jsf?pid=diva2:2084398).
+This repository contains the code for:
+
+- 📄 **STAG 2026 paper** — *"LOD-based Semantic Enrichment and Roof
+  Geometry Reconstruction in 3D City Models Using Machine Learning"*,
+  Chandra Venkata Sai Sarika, Prashant Goswami, Murli Mohan Sarika,
+  N. Krishnakumar, and Jaya Sreevalsan-Nair. *STAG: Smart Tools and
+  Applications in Graphics 2026* (Eurographics Proceedings).
+- 🎓 **Bachelor's thesis** it extends — *"Automatic Refinement of 3D
+  Building Models from LOD1.3 to LOD2.2: Parametric Roof Reconstruction
+  with Machine Learning, without Point Clouds"* (Chandra Venkata Sai
+  Sarika, Murli Mohan Sarika — Blekinge Institute of Technology, June
+  2026). Full text: [DiVA
+  portal](http://www.diva-portal.org/smash/record.jsf?pid=diva2:2084398).
+
+All figures in this README are from the STAG 2026 paper (© 2026 The
+Author(s), published by the Eurographics Association under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+
+> 📺 **STAG 2026 video:** the video submitted with the paper is on
+> YouTube: [youtu.be/I_irHPIeLes](https://youtu.be/I_irHPIeLes)
+>
+> [![STAG 2026 video: LOD-based roof reconstruction](https://img.youtube.com/vi/I_irHPIeLes/hqdefault.jpg)](https://youtu.be/I_irHPIeLes)
 
 The pipeline upgrades LOD1.3 building models (simple extruded blocks) to
 LOD2.2 (explicit roof geometry — ridges, eaves, slopes) **without LiDAR,
@@ -55,11 +71,14 @@ distinguishing gabled from hipped roofs turns out to be an information
 limit of LOD1.3 itself, not something a better model fixes (see
 [Limitations](#limitations--scope)).
 
-<p align="center">
-  <img src="docs/figures/roof-types-top-view.png" width="70%" alt="The three supported roof types: flat, gabled, hipped">
-</p>
-
 ## Method
+
+<p align="center">
+  <img src="docs/figures/stag2026/fig1-pipeline.png" width="90%" alt="End-to-end LOD1.3-to-LOD2.2 reconstruction pipeline: preprocessing, two-pass learning, reconstruction and evaluation">
+</p>
+<p align="center"><em>End-to-end pipeline. Only the roof classifier and the
+per-class ridge regressors are learned; every other stage is
+deterministic.</em></p>
 
 A hybrid pipeline: machine learning predicts *what varies* per building
 (roof type, ridge proportions); deterministic geometry handles *what
@@ -120,14 +139,14 @@ regardless of prediction noise.
    enforcement) guarantee every accepted building yields valid,
    consistently-wound CityJSON — regardless of prediction noise.
 
-The ridge-height and ridge-inset parameters that step 5 predicts:
+The roof parameterisation for each class: blue vertices are inherited from
+the LOD1.3 model, orange ones are added by the template, and step 5
+predicts only the ridge-height ratio *h<sub>r</sub>* (gabled, hipped) and
+the ridge-inset ratio *d<sub>in</sub>* (hipped):
 
 <p align="center">
-  <img src="docs/figures/ridge-height-inset.png" width="40%" alt="Ridge-height and ridge-inset parameters">
+  <img src="docs/figures/stag2026/fig2-roof-parameterisation.png" width="85%" alt="Roof parameterisations and reconstructed LOD2.2 geometry for flat, gabled and hipped roofs">
 </p>
-
-The full architecture is diagrammed in
-[docs/figures/pipeline-flowchart.pdf](docs/figures/pipeline-flowchart.pdf).
 
 **Scope**: rectangular (4-vertex) footprints, 10–500 m² footprint area,
 flat/gabled/hipped roofs only. This is a deliberate scope decision that
@@ -164,11 +183,6 @@ Two-pass neighbor-context refinement changes 5.2% of held-out predictions
 effect on this particular held-out split, since neighbor priors learned on
 training tiles don't always transfer to geographically distinct ones.
 
-<p align="center">
-  <img src="docs/figures/class-performance-by-roof-type.png" width="48%" alt="Per-class classification accuracy chart">
-  <img src="docs/figures/confusion-matrix-heldout.png" width="48%" alt="Held-out confusion matrix">
-</p>
-
 **Geometric reconstruction** (once roof type is known, construction quality
 is far more stable across classes than classification accuracy):
 
@@ -184,13 +198,6 @@ that *do* get classified as hipped are reconstructed with 87% (LOO-CV)
 staying within 1 m ridge-height error, showing the construction stage
 degrades gracefully rather than compounding classification error.
 
-<p align="center">
-  <img src="docs/figures/ridge-height-tolerance.png" width="90%" alt="Ridge-height error tolerance bands, LOO-CV vs held-out">
-</p>
-<p align="center">
-  <img src="docs/figures/volume-tolerance.png" width="90%" alt="Relative volume error tolerance bands, LOO-CV vs held-out">
-</p>
-
 **Computational cost:** the full 41-fold LOO-CV run (retrain + reconstruct
 + evaluate all 15,944 buildings, 41 times) took ~3.7 hours on a single
 6-core/12-thread laptop CPU (AMD Ryzen 5 5500U, no GPU). In deployment,
@@ -203,41 +210,36 @@ since construction is closed-form with no iterative optimization.
 footprints, unsupported roof types, out-of-range size):
 
 <p align="center">
-  <img src="docs/figures/example-groundtruth.png" width="48%" alt="Ground-truth LOD2.2 for tile 9-564-628">
-  <img src="docs/figures/example-output.png" width="48%" alt="Reconstructed LOD2.2 for tile 9-564-628">
+  <img src="docs/figures/stag2026/fig3a-tile-groundtruth.png" width="48%" alt="Ground-truth LOD2.2 for tile 9-564-628, colored by roof class">
+  <img src="docs/figures/stag2026/fig3b-tile-reconstructed.png" width="48%" alt="Reconstructed LOD2.2 for tile 9-564-628, colored by roof class">
 </p>
 
-**Per-building close-ups**, each a different example building, spanning
-the best case to a known limitation:
+**Correctly classified reconstructions:** two gabled, two flat and one
+hipped building, ground truth (left) against reconstruction (right):
 
 <p align="center">
-  <img src="docs/figures/example-flat-roof.png" width="90%" alt="Flat roof: ground-truth vs reconstruction, near-exact match">
+  <img src="docs/figures/stag2026/fig4-correct-reconstructions.png" width="90%" alt="Ground truth vs reconstruction for two gabled, two flat and one hipped building, with height, footprint and volume annotations">
 </p>
 
-*Flat roof* — the LOD1.3 block already encodes the flat-roof form, so both
-classification and construction are reliable. This class has the lowest
-held-out ridge-height MAE (0.251 m) and volume error (2.59%).
+The gabled ridges are over-predicted by 0.21 m and 0.30 m, giving volume
+errors of 13.6% and 14.4%, close to the class mean of 14.39%. Both flat
+roofs are recovered essentially exactly (ΔV ≤ 0.2 m³, ΔH ≤ 3 mm), since
+the LOD1.3 block already encodes the flat form. The hipped roof is
+classified correctly, but its near-pyramidal ridge gets too small an
+inset, leaving a 23.6% volume error.
+
+**Out-of-scope cases:** stress tests outside the evaluated scope, not
+counted in the metrics:
 
 <p align="center">
-  <img src="docs/figures/example-near-flat-gabled.png" width="90%" alt="Near-flat block with a small rooftop structure, reconstructed as gabled">
+  <img src="docs/figures/stag2026/fig5-out-of-scope-cases.png" width="90%" alt="Two failure cases: a rooftop penthouse reconstructed as gabled, and a multi-pitched roof reconstructed as hipped">
 </p>
 
-*Near-flat block with a small rooftop structure* — reconstructed as
-gabled. The raised feature isn't separable from an ordinary block in the
-LOD1.3 input, so the classifier assigns a gabled type and constructs a
-ridge; the rooftop structure itself is absent from LOD1.3 geometry and
-can't be recovered — a concrete instance of the gabled/hipped information
-limit (see [Limitations](#limitations--scope)).
-
-<p align="center">
-  <img src="docs/figures/example-multipitch-hipped.png" width="90%" alt="Sculptural multi-pitched roof, reconstructed as a single hip">
-</p>
-
-*Sculptural, multi-pitched roof* — reconstructed as a single regular hip.
-The reconstruction captures the broad sloped character of the roof but not
-its finer multi-pitch articulation, which lies outside the three
-supported classes; given only the LOD1.3 block, the classifier predicts
-the closest supported type.
+A rooftop penthouse isn't represented in the LOD1.3 input, so the building
+is reconstructed as a plain gabled roof. A complex multi-pitched roof is
+reduced to a regular hip: the dominant sloped form survives, the finer
+articulation doesn't. Handling such buildings would need more roof classes
+and, potentially, explicit topological analysis.
 
 ## Limitations & scope
 
@@ -279,8 +281,10 @@ experiments/                 Standalone experiments reported in the thesis
 ├── neighbor_experiment.py      Neighbor-feature selection strategy comparison
 └── tile_scaling_experiment.py  Effect of training-set size on accuracy
 
-scripts/                    One-off / diagnostic scripts (not part of the core pipeline)
-docs/figures/                Figures referenced by this README (from the thesis)
+scripts/                    Diagnostics and figure generators (not part of the core pipeline)
+docs/figures/stag2026/       Figures used in this README (from the STAG 2026 paper)
+docs/animation/              Interactive 3D animation of the pipeline
+CITATION.cff                 Citation metadata (GitHub's "Cite this repository")
 ```
 
 `data/` and `output/` are not versioned (see [Data](#data) below).
@@ -292,6 +296,11 @@ Requires Python 3.10+ (tested on 3.14) and `numpy` + `scikit-learn`:
 ```bash
 pip install -r requirements.txt
 ```
+
+On Windows, when redirecting output to a file or pipe, run Python in UTF-8
+mode (`python -X utf8 ...`, or set `PYTHONUTF8=1`): the progress output
+uses box-drawing and arrow characters that the default code page can't
+encode.
 
 ## Data
 
@@ -311,10 +320,6 @@ were used for the results reported in the thesis: 28 for training and 13
 held out as a geographically distinct test set (also used together for
 leave-one-tile-out cross-validation, see
 [experiments/cross_validation.py](experiments/cross_validation.py)).
-
-<p align="center">
-  <img src="docs/figures/tile-selection.png" width="55%" alt="Geographic distribution of the selected 3DBAG tiles">
-</p>
 
 **Training tiles (28):**
 ```
@@ -409,7 +414,25 @@ python experiments/tile_scaling_experiment.py
 
 ## Citation
 
-If you use this code or build on this work, please cite the thesis:
+If you use this code or build on this work, please cite the STAG 2026
+paper:
+
+```bibtex
+@inproceedings{sarika2026lod,
+  title     = {{LOD}-based Semantic Enrichment and Roof Geometry
+               Reconstruction in {3D} City Models Using Machine Learning},
+  author    = {Sarika, Chandra Venkata Sai and Goswami, Prashant and
+               Sarika, Murli Mohan and Krishnakumar, N. and
+               Sreevalsan-Nair, Jaya},
+  booktitle = {Smart Tools and Applications in Graphics (STAG)},
+  editor    = {Allegra, D. and Maggioli, F. and Jaspe-Villanueva, A. and
+               Gallo, G. and Stanco, F.},
+  publisher = {The Eurographics Association},
+  year      = {2026}
+}
+```
+
+The underlying Bachelor's thesis:
 
 ```
 Chandra Venkata Sai Sarika and Murli Mohan Sarika. Automatic Refinement of
@@ -423,12 +446,14 @@ Full text: [DiVA portal](http://www.diva-portal.org/smash/record.jsf?pid=diva2:2
 ## License
 
 Code, documentation, and figures in this repository are licensed under
-[CC BY 4.0](LICENSE). 3DBAG input data (not included) carries its own CC BY
+[CC BY 4.0](LICENSE). The STAG 2026 paper and its figures are © 2026 The
+Author(s), published open access by the Eurographics Association under the
+same CC BY 4.0 license. 3DBAG input data (not included) carries its own CC BY
 4.0 license from tudelft3d / 3DGI.
 
 ## Acknowledgments
 
 Supervised by Dr. Prashant Goswami (BTH) and Prof. Jaya Sreevalsan Nair
 (IIIT Bangalore), with the initial idea proposed by Krishnakumar N.
-(IIIT Bangalore). Built on the [3DBAG](https://3dbag.nl) dataset from TU
-Delft and 3DGI.
+(IIIT Bangalore); all three are co-authors of the STAG 2026 paper. Built
+on the [3DBAG](https://3dbag.nl) dataset from TU Delft and 3DGI.

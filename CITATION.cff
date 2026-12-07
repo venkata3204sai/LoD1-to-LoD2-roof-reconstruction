@@ -1,0 +1,81 @@
+cff-version: 1.2.0
+message: >-
+  If you use this code or build on this work, please cite the STAG 2026
+  paper listed under preferred-citation.
+type: software
+title: "LoD1-to-LoD2 roof reconstruction: parametric LOD1.3 to LOD2.2 roof reconstruction without point clouds"
+abstract: >-
+  Machine learning pipeline that enriches LOD1.3 building models with roof
+  semantics and geometry, generating LOD2.2 CityJSON for flat, gabled and
+  hipped roofs from LOD1.3 geometry alone: two-stage roof-type
+  classification, roof-specific parameter regression and deterministic
+  geometric reconstruction. Evaluated on the Dutch 3DBAG dataset.
+authors:
+  - family-names: Sarika
+    given-names: Chandra Venkata Sai
+    affiliation: Blekinge Institute of Technology (BTH)
+  - family-names: Sarika
+    given-names: Murli Mohan
+    affiliation: Blekinge Institute of Technology (BTH)
+repository-code: "https://github.com/venkata3204sai/LoD1-to-LoD2-roof-reconstruction"
+url: "https://venkata3204sai.github.io/LoD1-to-LoD2-roof-reconstruction/animation/"
+license: CC-BY-4.0
+keywords:
+  - 3D city models
+  - CityJSON
+  - LOD2
+  - roof reconstruction
+  - semantic enrichment
+  - machine learning
+  - 3DBAG
+preferred-citation:
+  type: conference-paper
+  title: "LOD-based Semantic Enrichment and Roof Geometry Reconstruction in 3D City Models Using Machine Learning"
+  authors:
+    - family-names: Sarika
+      given-names: Chandra Venkata Sai
+      affiliation: Blekinge Institute of Technology (BTH), Karlskrona, Sweden
+    - family-names: Goswami
+      given-names: Prashant
+      affiliation: Blekinge Institute of Technology (BTH), Karlskrona, Sweden
+    - family-names: Sarika
+      given-names: Murli Mohan
+      affiliation: Blekinge Institute of Technology (BTH), Karlskrona, Sweden
+    - family-names: Krishnakumar
+      given-names: N.
+      affiliation: International Institute of Information Technology (IIIT), Bangalore, India
+    - family-names: Sreevalsan-Nair
+      given-names: Jaya
+      affiliation: International Institute of Information Technology (IIIT), Bangalore, India
+  editors:
+    - family-names: Allegra
+      given-names: D.
+    - family-names: Maggioli
+      given-names: F.
+    - family-names: Jaspe-Villanueva
+      given-names: A.
+    - family-names: Gallo
+      given-names: G.
+    - family-names: Stanco
+      given-names: F.
+  collection-title: "STAG: Smart Tools and Applications in Graphics"
+  conference:
+    name: "STAG 2026: Smart Tools and Applications in Graphics"
+  publisher:
+    name: The Eurographics Association
+  year: 2026
+  copyright: "© 2026 The Author(s)"
+  license: CC-BY-4.0
+references:
+  - type: thesis
+    thesis-type: "Bachelor's thesis"
+    title: "Automatic Refinement of 3D Building Models from LOD1.3 to LOD2.2: Parametric Roof Reconstruction with Machine Learning, without Point Clouds"
+    authors:
+      - family-names: Sarika
+        given-names: Chandra Venkata Sai
+      - family-names: Sarika
+        given-names: Murli Mohan
+    institution:
+      name: Blekinge Institute of Technology
+    year: 2026
+    url: "http://www.diva-portal.org/smash/record.jsf?pid=diva2:2084398"

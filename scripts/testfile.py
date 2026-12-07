@@ -7,7 +7,8 @@ before running the full pipeline.
 
 Usage:
     Run from the repository root (so the relative ``data/`` path resolves):
-        python scripts/testfile.py
+        python scripts/testfile.py                          # default tile
+        python scripts/testfile.py data/9-560-628.city.json # any tile
 """
 
 import os
@@ -21,7 +22,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from cityjson_parser import CityJSONParser
 from feature_extraction import process_tile, filter_buildings
 
-parser = CityJSONParser('data/10-572-640.city.json')
+# Default: a training tile from the README's tile list.
+tile_path = sys.argv[1] if len(sys.argv) > 1 else 'data/9-564-628.city.json'
+if not os.path.exists(tile_path):
+    sys.exit(f'Tile not found: {tile_path}. '
+             'Download it from https://3dbag.nl/en/download (see README, "Data").')
+
+parser = CityJSONParser(tile_path)
 buildings = process_tile(parser)
 filtered = filter_buildings(buildings)
 
